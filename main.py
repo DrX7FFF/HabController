@@ -7,6 +7,7 @@ import sys
 import time
 from contextlib import asynccontextmanager, suppress
 from functools import partial
+from importlib.metadata import distributions
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException, WebSocket
@@ -290,6 +291,8 @@ async def reload() -> list[str]:
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     global boot_commit
+    (CONFIG_DIR / "packageversion.txt").write_text("".join(sorted(
+        (f"{d.name}=={d.version}\n" for d in distributions()), key=str.lower)), encoding="utf-8")
     await notifier.start()
     await start()
     if config_errors():
