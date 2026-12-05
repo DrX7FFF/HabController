@@ -23,6 +23,7 @@ SERVER = "https://ntfy.sh"
 SECRETS_FILE = CONFIG_DIR.parent / "HabSecrets" / "ntfy.json"
 TIMEOUT = aiohttp.ClientTimeout(total=10)
 STREAM_TIMEOUT = aiohttp.ClientTimeout(total=None, sock_read=120)  # keepalive du serveur : 45 s
+MAX_QUEUE = 10  # envois en attente ; au-delà, rejetés
 
 
 def load_topics() -> dict[str, str]:
@@ -66,7 +67,8 @@ class Push:
         self.questions: dict[str, Question] = {}
         self._session: aiohttp.ClientSession | None = None
         self._listen_task: asyncio.Task | None = None
-        self._sends: set[asyncio.Task] = set()  # hors de base.tasks : part même au rechargement
+        self.queue: list[tuple[str, str, dict | None]] = []  # envois dans l'ordre d'appel
+        self._sender: asyncio.Task | None = None  # hors de base.tasks : part même au rechargement
 
     async def start(self) -> None:
         self._session = aiohttp.ClientSession(timeout=TIMEOUT)
@@ -76,22 +78,40 @@ class Push:
         if self._listen_task:
             self._listen_task.cancel()
             await asyncio.gather(self._listen_task, return_exceptions=True)
-        await asyncio.gather(*self._sends, return_exceptions=True)
+        if self._sender:  # arrêt : la file en attente est abandonnée
+            self._sender.cancel()
+            await asyncio.gather(self._sender, return_exceptions=True)
         if self._session:
             await self._session.close()
 
     def publish(self, method: str, url: str, data: dict | None = None) -> None:
-        task = asyncio.create_task(self._request(method, url, data))
-        self._sends.add(task)
-        task.add_done_callback(self._sends.discard)
+        if len(self.queue) >= MAX_QUEUE:
+            log.warning("push : file pleine, envoi rejeté")
+            return
+        self.queue.append((method, url, data))
+        if not self._sender or self._sender.done():
+            self._sender = asyncio.create_task(self._send_queue())
 
-    async def _request(self, method: str, url: str, data: dict | None) -> None:
+    async def _send_queue(self) -> None:
+        """Envoie la file dans l'ordre ; réseau coupé : réessaie (2 s doublé jusqu'à 1 min)."""
         assert self._session is not None, "Push.start() non appelé"
-        try:
-            async with self._session.request(method, url, json=data) as response:
-                response.raise_for_status()
-        except (aiohttp.ClientError, TimeoutError) as err:
-            log.warning("push : envoi impossible (%s)", describe(err))
+        retry, failing = Retry(), False
+        while self.queue:
+            method, url, data = self.queue[0]
+            try:
+                async with self._session.request(method, url, json=data) as response:
+                    response.raise_for_status()
+            except aiohttp.ClientResponseError as err:  # refusé par ntfy : réessayer ne sert à rien
+                log.warning("push : envoi refusé (%s)", describe(err))
+            except (aiohttp.ClientError, TimeoutError) as err:
+                if not failing:
+                    log.warning("push : envoi impossible (%s), nouvel essai", describe(err))
+                failing = True
+                await retry.wait()
+                continue
+            self.queue.pop(0)
+        if failing:
+            log.info("push : envoi rétabli")
 
     def delete(self, sequence_id: str) -> None:
         """Retire la notification du téléphone."""
