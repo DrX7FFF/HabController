@@ -1,5 +1,9 @@
-# Un graphique par [[charts]] ; ses séries sont des chemins du datalog (voir core/charts.py).
-# type : number (par défaut) | bool. Les séries de même unité partagent un axe.
+# Un onglet par fichier ; ses graphiques, un par [[charts]] ; leurs séries sont des chemins du
+# datalog (voir core/charts.py). type : number (par défaut) | bool. Les séries de même unité
+# partagent un axe.
+title = "Salon"
+duration = "1 h"
+direct = true
 
 [[charts]]
 title = "Prise salon"

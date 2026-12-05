@@ -30,17 +30,24 @@
 </div>
 <div data-page="charts" class="page-charts" hidden>
   <div class="banner" hidden></div>
-  <div id="toolbar">
-    <span id="controls">
-      <button id="reload">Actualiser</button>
-      <label class="live"><input type="checkbox" id="live"> Direct</label>
-      <select id="period" aria-label="Durée"></select>
-      <input type="datetime-local" id="from" aria-label="Début">
-      <button id="now">Maintenant</button>
-    </span>
-    <button id="unzoom" class="main" hidden>Annuler zoom</button>
-  </div>
-  <div id="charts"></div>
+  <div id="tabs"></div>
+  <!-- Un sous-onglet par fichier de dashboard/charts/ (voir pages/charts.js). -->
+  <template id="tab">
+    <div class="tab">
+      <div class="banner" hidden></div>
+      <div class="toolbar">
+        <span class="controls">
+          <button class="reload">Actualiser</button>
+          <label class="live"><input type="checkbox"> Direct</label>
+          <select class="period" aria-label="Durée"></select>
+          <input type="datetime-local" class="from" aria-label="Début">
+          <button class="now">Maintenant</button>
+        </span>
+        <button class="unzoom main" hidden>Annuler zoom</button>
+      </div>
+      <div class="charts"></div>
+    </div>
+  </template>
 </div>
 <div data-page="admin" class="page-admin" hidden>
   <div class="banner" hidden></div>

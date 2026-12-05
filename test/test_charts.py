@@ -6,28 +6,44 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from core.charts import downsample, load_charts
+from core.charts import downsample, load_tabs
 
-CONFIG = Path(__file__).resolve().parent / "config" / "dashboard" / "charts.toml"
+CONFIG = Path(__file__).resolve().parent / "config" / "dashboard" / "charts"
+
+
+def tabs_from(files: dict[str, str]) -> list[dict]:
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, text in files.items():
+            (Path(tmp) / name).write_text(text, encoding="utf-8")
+        return load_tabs(Path(tmp))
 
 
 def charts_from(text: str) -> list[dict]:
-    with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "charts.toml"
-        path.write_text(text, encoding="utf-8")
-        return load_charts(path)
+    return tabs_from({"t.toml": text})[0]["charts"]
 
 
 class LoadChartsTest(unittest.TestCase):
     def test_test_config(self):
-        charts = load_charts(CONFIG)
+        (tab,) = load_tabs(CONFIG)
+        settings = tab["name"], tab["title"], tab["duration"], tab["live"]
+        self.assertEqual(settings, ("salon", "Salon", "1 h", True))
+        charts = tab["charts"]
         self.assertEqual(charts[0]["title"], "Prise salon")
         power, on = charts[0]["series"]
         self.assertEqual((power["unit"], power["type"]), ("W", "number"))
         self.assertEqual(on["type"], "bool")
 
-    def test_missing_file(self):
-        self.assertEqual(load_charts(Path("/nulle/part/charts.toml")), [])
+    def test_missing_directory(self):
+        self.assertEqual(load_tabs(Path("/nulle/part/charts")), [])
+
+    def test_tabs(self):
+        """Ordre des noms de fichier, préfixe de tri retiré ; sans réglage : titre = nom, pas de
+        durée, pas de direct."""
+        tabs = tabs_from({"2-climat.toml": "", "1-automation.toml": 'title = "Auto"'})
+        self.assertEqual(
+            [(t["name"], t["title"], t["duration"], t["live"], t["charts"]) for t in tabs],
+            [("automation", "Auto", "", False, []), ("climat", "climat", "", False, [])],
+        )
 
     def test_defaults(self):
         charts = charts_from('[[charts]]\nseries = [{ path = "/devices/fp2/illuminance/" }]')

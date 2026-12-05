@@ -36,8 +36,8 @@ les nouveaux écrans et graphiques.
 Au démarrage comme au rechargement, une erreur dans la configuration n'arrête jamais le
 programme : la partie en erreur est ignorée, le reste est chargé. Un fichier de `devices/` ou
 d'`automations/` en erreur est ignoré en entier ; un bloc de `screens.toml` ou un graphique de
-`charts.toml` incorrect est ignoré seul ; un `screens.toml`, `charts.toml` ou `habctrl.toml`
-illisible compte pour vide ; un équipement qui ne démarre pas reste injoignable. Chaque erreur
+`dashboard/charts/` incorrect est ignoré seul ; un `screens.toml`, fichier de `dashboard/charts/`
+ou `habctrl.toml` illisible compte pour vide ; un équipement qui ne démarre pas reste injoignable. Chaque erreur
 est journalisée (`temp/system.log`, avec la pile d'appels) et listée sur la page Administration ;
 la page Commandes signale leur nombre dans son bandeau.
 
@@ -205,9 +205,19 @@ bloc n'a que son titre.
 
 ## Graphiques
 
-`dashboard/charts.toml` décrit les graphiques de la page `/graphiques` :
+Chaque fichier `.toml` de `dashboard/charts/` est un sous-onglet de la page `/graphiques`,
+d'adresse `/graphiques/<nom>`. Ordre : celui des noms de fichier ; `<nom>` : le nom du fichier
+sans son préfixe de tri (`1-climat.toml` : `climat`). En tête du fichier, réglages de départ du
+sous-onglet (ensuite modifiables sur la page, et gardés quand on change de sous-onglet) :
+`title` (par défaut `<nom>`), `duration` (une durée de la liste de la page, ex. `"1 h"`,
+`"1 semaine"` ; par défaut ou inconnue : `"1 jour"`), `direct` (`true` : Direct coché ; par
+défaut `false`). Puis ses graphiques :
 
 ```toml
+title = "Climat"
+duration = "1 semaine"
+direct = false
+
 [[charts]]
 title = "Room device"
 series = [
@@ -219,7 +229,7 @@ series = [
 `path` est un chemin du datalog. `type` : `number` (par défaut, courbe) ou `bool` (bande
 allumé / éteint sous la courbe) ou `state` (valeur texte, en escalier ; `states` : les valeurs
 possibles, du bas vers le haut, ex. `["Absent", "Présent"]` ; autres valeurs ignorées). `step = true` : courbe en escalier (valeur tenue jusqu'au
-changement suivant, ex. un état numéroté). Les séries de même `unit` partagent un axe. Fichier absent :
+changement suivant, ex. un état numéroté). Les séries de même `unit` partagent un axe. Dossier absent :
 aucun graphique.
 
 ## Appairage : déroulé et fichiers

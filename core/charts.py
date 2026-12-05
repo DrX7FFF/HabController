@@ -1,13 +1,14 @@
-"""Lecture des graphiques de HabConfig/dashboard/charts.toml."""
+"""Lecture des onglets de graphiques : un fichier par onglet dans HabConfig/dashboard/charts/."""
 
 import logging
+import re
 from pathlib import Path
 
 from core import CONFIG_DIR, read_toml
 
 log = logging.getLogger(__name__)
 
-CHARTS = CONFIG_DIR / "dashboard" / "charts.toml"
+CHARTS = CONFIG_DIR / "dashboard" / "charts"
 TYPES = {"number", "bool", "state"}
 MAX_POINTS = 1000  # par série envoyée à la page
 
@@ -34,14 +35,33 @@ def downsample(points: list[list], max_points: int = MAX_POINTS) -> list[list]:
     return reduced
 
 
-def load_charts(path: Path = CHARTS) -> list[dict]:
-    """Graphiques ; graphique incorrect : ignoré, erreur au journal."""
+def load_tabs(directory: Path = CHARTS) -> list[dict]:
+    """Onglets, un par fichier .toml, dans l'ordre des noms de fichier. Nom (adresse) : celui
+    du fichier sans préfixe de tri (« 1-climat.toml » : climat), titre par défaut."""
+    tabs = []
+    for path in sorted(directory.glob("*.toml")):
+        content = read_toml(path)
+        name = re.sub(r"^\d+-", "", path.stem)
+        tabs.append(
+            {
+                "name": name,
+                "title": str(content.get("title", name)),
+                "duration": str(content.get("duration", "")),
+                "live": bool(content.get("direct", False)),
+                "charts": load_charts(content, path.name),
+            }
+        )
+    return tabs
+
+
+def load_charts(content: dict, file: str) -> list[dict]:
+    """Graphiques d'un onglet ; graphique incorrect : ignoré, erreur au journal."""
     charts = []
-    for chart in read_toml(path).get("charts", []):
+    for chart in content.get("charts", []):
         try:
             charts.append(read_chart(chart))
         except (ValueError, TypeError, AttributeError) as err:
-            log.error("graphique ignoré : %s", err)
+            log.error("%s : graphique ignoré : %s", file, err)
     return charts
 
 

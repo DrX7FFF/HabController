@@ -25,8 +25,9 @@ function open(link) {
   }
 }
 
-// Adresse inconnue : premier onglet.
-const linkOf = path => links.find(a => a.pathname === path) || links[0];
+// Onglet de l'adresse, d'après son premier niveau (/graphiques/climat : Graphiques) ; adresse
+// inconnue : premier onglet.
+const linkOf = path => links.find(a => a.pathname.split("/")[1] === path.split("/")[1]) || links[0];
 
 links.forEach(a => {
   a.onclick = e => {

@@ -20,7 +20,7 @@ from core import CONFIG_DIR, ROOT, TEMP_DIR, datalog, git, pair, push, sync
 from core.automation import check as check_automations
 from core.automation import fire_app, load_automations, unload_automations
 from core.base import cancel, describe, now_ms, spawn_task
-from core.charts import downsample, load_charts
+from core.charts import downsample, load_tabs
 from core.devices import load_devices, summarize, wait_ready, write_summary
 from core.firmware import updates
 from core.log import collect_errors
@@ -52,9 +52,9 @@ def read_devices() -> tuple[dict, list[str]]:
 
 
 def read_dashboard(devs: dict) -> tuple[list[dict], list[dict], list[str]]:
-    """Blocs des écrans et graphiques."""
+    """Blocs des écrans et onglets de graphiques."""
     with collect_errors() as errs:
-        loaded = load_blocks(devs), load_charts()
+        loaded = load_blocks(devs), load_tabs()
     return *loaded, errs
 
 
@@ -63,7 +63,7 @@ boot_settings = SETTINGS.read_bytes()  # modifié : redémarrage (voir sync.chec
 loaded_files = sync.snapshot(CONFIG_DIR)  # avant la lecture : une modification pendant sera vue
 loaded_at = time.time()  # dernier chargement de la configuration (voir core/sync.py)
 devices, errors["devices"] = read_devices()
-blocks, charts, errors["dashboard"] = read_dashboard(devices)
+blocks, tabs, errors["dashboard"] = read_dashboard(devices)
 boot_commit: str | None = None  # commit de HabController en marche
 history: datalog.Datalog | None = None
 notifier = push.setup()  # notifications push (ntfy.sh), indépendantes des rechargements
@@ -112,7 +112,7 @@ def pairing_list() -> list[dict]:
 
 
 def init_message() -> dict:
-    return {"type": "init", "boot": BOOT, "blocks": snapshot(), "charts": charts,
+    return {"type": "init", "boot": BOOT, "blocks": snapshot(), "tabs": tabs,
             "errors": config_errors(), "pairings": pairing_list(),
             "firmware": updates.list(), "pairing": pairing.state(),
             "push": push_state()}
@@ -233,7 +233,7 @@ def forget_modules(packages=CONFIG_PACKAGES) -> dict:
 async def reload_all() -> None:
     """Relit toute la configuration et redémarre équipements, automatisations et datalog ;
     erreur inattendue au chargement : levée, et l'ancienne configuration reste en marche."""
-    global devices, blocks, charts
+    global devices, blocks, tabs
     previous = forget_modules()
     try:
         devs, devs_errors = read_devices()
@@ -244,7 +244,7 @@ async def reload_all() -> None:
         raise
     await stop()
     devices, errors["devices"] = devs, devs_errors
-    blocks, charts, errors["dashboard"] = loaded
+    blocks, tabs, errors["dashboard"] = loaded
     await start()
 
 
@@ -270,7 +270,7 @@ async def reload_datalog() -> None:
 async def reload() -> list[str]:
     """Recharge les parties de la configuration modifiées depuis le dernier chargement (voir
     sync.reload_plan) ; renvoie le plan suivi. Ce qui est en erreur est ignoré (voir errors)."""
-    global blocks, charts, loaded_files, loaded_at
+    global blocks, tabs, loaded_files, loaded_at
     current = sync.snapshot(CONFIG_DIR)
     plan = sync.reload_plan(sync.changes(loaded_files, current))
     if "devices" in plan:
@@ -280,7 +280,7 @@ async def reload() -> list[str]:
     if "datalog" in plan:
         await reload_datalog()
     if "dashboard" in plan:
-        blocks, charts, errors["dashboard"] = read_dashboard(devices)
+        blocks, tabs, errors["dashboard"] = read_dashboard(devices)
     loaded_files, loaded_at = current, time.time()
     if plan:
         broadcast(init_message())
@@ -442,9 +442,9 @@ async def install_requirements() -> None:
 @app.get("/api/history")
 async def read_history(path: str, start: int, end: int):
     """Points [ms, valeur] d'un chemin du datalog entre start et end (ms)."""
-    kinds = {s["path"]: s["type"] for c in charts for s in c["series"]}
+    kinds = {s["path"]: s["type"] for t in tabs for c in t["charts"] for s in c["series"]}
     if path not in kinds:
-        raise HTTPException(status_code=404, detail="série absente de charts.toml")
+        raise HTTPException(status_code=404, detail="série absente de dashboard/charts/")
     if not 0 <= end - start <= 400 * 86_400_000:
         raise HTTPException(status_code=400, detail="période invalide")
     if history is None:
@@ -496,9 +496,10 @@ async def install_firmware(dev_id: str):
 # à la demande seulement). Messages (champ type) du serveur vers la page :
 # - init, à la connexion et à chaque rechargement de la configuration : boot (démarrage du
 #   programme, ms), blocks (title, widget, device, state, measures : état de surveillance de
-#   chaque mesure, null tant que l'équipement n'est pas prêt), charts, errors (configuration :
-#   parties ignorées), pairings (protocol, label, duration, max_duration, cleanup), firmware,
-#   pairing, push ;
+#   chaque mesure, null tant que l'équipement n'est pas prêt), tabs (sous-onglets des
+#   graphiques : name, title, duration, live, charts), errors (configuration : parties
+#   ignorées), pairings (protocol, label, duration, max_duration, cleanup), firmware, pairing,
+#   push ;
 # - state (device, state) : un équipement a changé ;
 # - measures (device, measures) : un équipement devient prêt ou cesse de l'être ;
 # - datalog (points : liste de chemin, ms, valeur) : enregistrement, aux pages en Direct ;
@@ -734,6 +735,7 @@ WEB_DIR = ROOT / "web"
 
 @app.get("/", include_in_schema=False)
 @app.get("/graphiques", include_in_schema=False)
+@app.get("/graphiques/{tab}", include_in_schema=False)
 @app.get("/administration", include_in_schema=False)
 def index():
     return FileResponse(WEB_DIR / "index.html")
