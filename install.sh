@@ -23,6 +23,7 @@ StartLimitBurst=5
 User=habadm
 Group=habadm
 SupplementaryGroups=dialout
+AmbientCapabilities=CAP_NET_BIND_SERVICE
 WorkingDirectory=$REPO_DIR
 ExecStart=$REPO_DIR/habctrl
 Restart=on-failure

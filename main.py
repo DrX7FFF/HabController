@@ -757,7 +757,7 @@ if __name__ == "__main__":
     import uvicorn
 
     server = uvicorn.Server(  # journaux : core/log.py
-        uvicorn.Config(app, host="0.0.0.0", port=8000, log_config=None)
+        uvicorn.Config(app, host="0.0.0.0", port=80, log_config=None)
     )
     server.run()
     if restart_requested:  # mise à jour : le nouveau code remplace ce processus
