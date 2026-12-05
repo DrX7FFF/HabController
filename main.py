@@ -10,7 +10,7 @@ from functools import partial
 from importlib.metadata import distributions
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException, WebSocket
+from fastapi import FastAPI, HTTPException, Request, WebSocket
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.websockets import WebSocketState
@@ -307,6 +307,14 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(lifespan=lifespan)
+
+
+@app.middleware("http")
+async def no_cache(request: Request, call_next):
+    """Revérifié par le navigateur à chaque usage : pas d'ancienne page après une mise à jour."""
+    response = await call_next(request)
+    response.headers.setdefault("Cache-Control", "no-cache")
+    return response
 
 
 class CallMessage(BaseModel):
