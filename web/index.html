@@ -17,7 +17,7 @@
 <!-- Les onglets : adresse, page affichée (conteneur ci-dessous, web/pages/<page>.js et .css), titre. -->
 <nav>
   <a href="/" data-page="dashboard" data-title="Domotique">Commandes</a>
-  <a href="/graphiques" data-page="charts" data-title="Domotique — graphiques">Graphiques</a>
+  <span id="chart-links"></span>  <!-- un onglet par fichier de dashboard/charts/ (pages/charts.js) -->
   <a href="/administration" data-page="admin" data-title="Domotique — administration">Administration</a>
   <div id="lost" class="banner" hidden>Connexion au serveur perdue…</div>
 </nav>
@@ -30,8 +30,7 @@
 </div>
 <div data-page="charts" class="page-charts" hidden>
   <div class="banner" hidden></div>
-  <div id="tabs"></div>
-  <!-- Un sous-onglet par fichier de dashboard/charts/ (voir pages/charts.js). -->
+  <!-- Un par fichier de dashboard/charts/ (voir pages/charts.js). -->
   <template id="tab">
     <div class="tab">
       <div class="banner" hidden></div>

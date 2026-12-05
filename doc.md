@@ -205,11 +205,11 @@ bloc n'a que son titre.
 
 ## Graphiques
 
-Chaque fichier `.toml` de `dashboard/charts/` est un sous-onglet de la page `/graphiques`,
-d'adresse `/graphiques/<nom>`. Ordre : celui des noms de fichier ; `<nom>` : le nom du fichier
-sans son préfixe de tri (`1-climat.toml` : `climat`). En tête du fichier, réglages de départ du
-sous-onglet (ensuite modifiables sur la page, et gardés quand on change de sous-onglet) :
-`title` (par défaut `<nom>`), `duration` (une durée de la liste de la page, ex. `"1 h"`,
+Chaque fichier `.toml` de `dashboard/charts/` est un onglet du menu, entre Commandes et
+Administration, d'adresse `/graphiques/<nom>`. Ordre : celui des noms de fichier ; `<nom>` : le
+nom du fichier sans son préfixe de tri (`1-climat.toml` : `climat`). En tête du fichier,
+réglages de départ de l'onglet (ensuite modifiables sur la page, et gardés quand on change
+d'onglet) : `title` (par défaut `<nom>`), `duration` (une durée de la liste de la page, ex. `"1 h"`,
 `"1 semaine"` ; par défaut ou inconnue : `"1 jour"`), `direct` (`true` : Direct coché ; par
 défaut `false`). Puis ses graphiques :
 

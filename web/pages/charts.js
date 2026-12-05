@@ -1,8 +1,8 @@
-// Onglet Graphiques : un sous-onglet par fichier de dashboard/charts/ (adresse
+// Page Graphiques : un onglet du menu par fichier de dashboard/charts/ (adresse
 // /graphiques/<nom>), avec ses graphiques et ses propres réglages (durée, début, Direct) ; au
-// départ ceux du fichier (duration, direct), ensuite gardés quand on change de sous-onglet.
-// Revenir à l'onglet Graphiques ramène au dernier sous-onglet affiché.
-// Glisser sur un graphique zoome (tous ceux du sous-onglet suivent) ; pendant le zoom, les
+// départ ceux du fichier (duration, direct), ensuite gardés quand on change d'onglet.
+// L'historique d'un onglet est lu à sa première visite.
+// Glisser sur un graphique zoome (tous ceux de l'onglet suivent) ; pendant le zoom, les
 // réglages laissent la place à « Annuler zoom » (ou double-clic), et le Direct continue de
 // recevoir sans redessiner.
 // Hors direct, la période part de la date de début choisie (mise à l'heure du début affiché
@@ -10,10 +10,10 @@
 // « Direct » : les valeurs enregistrées par le datalog arrivent par le WebSocket et s'ajoutent
 // aux courbes ; la période glisse pour finir à la dernière valeur reçue. Désactivé quand la
 // connexion est fermée faute de page visible.
-// La liste des sous-onglets arrive aussi par le WebSocket (message init, renvoyé après chaque
+// La liste des onglets arrive aussi par le WebSocket (message init, renvoyé après chaque
 // rechargement de la configuration) : un fichier modifié s'affiche sans recharger la page.
 
-import { banner, el, request, send, subscribe } from "/common.js";
+import { banner, el, markCurrent, request, send, subscribe } from "/common.js";
 import { createPlot } from "/plot.js";
 
 const MINUTE = 60_000;
@@ -23,25 +23,33 @@ const PERIODS = [["5 min", 5 * MINUTE], ["20 min", 20 * MINUTE], ["1 h", HOUR], 
   ["12 h", 12 * HOUR], ["1 jour", DAY], ["4 jours", 4 * DAY], ["1 semaine", 7 * DAY],
   ["1 mois", 30 * DAY]];
 
-export function mount(page) {
-  const bar = page.querySelector("#tabs");
-  const template = page.querySelector("#tab");
-  const nav = document.querySelector('nav a[data-page="charts"]');
-  const show = banner(page);
-  let tabs = [];  // sous-onglets, dans l'ordre des fichiers
-  let shown = nameOf(location.pathname);  // sous-onglet affiché
+let select = () => {};  // remplacée au montage
 
-  // Sous-onglet affiché ; nom inconnu : le premier. L'onglet Graphiques du menu y ramène.
-  function select(name) {
+// Page affichée : l'onglet de l'adresse.
+export function show() {
+  select(decodeURIComponent(location.pathname.split("/")[2] || ""));
+}
+
+export function mount(page) {
+  const bar = document.querySelector("#chart-links");
+  const template = page.querySelector("#tab");
+  const show = banner(page);
+  let tabs = [];  // onglets, dans l'ordre des fichiers
+  let shown = "";  // onglet affiché
+
+  // Onglet affiché ; nom inconnu : le premier. Page affichée : l'adresse est la sienne et son
+  // historique est lu à sa première visite.
+  select = name => {
     const tab = tabs.find(t => t.name === name) || tabs[0];
+    shown = tab?.name ?? name;
     if (!tab) return;
-    shown = tab.name;
-    tabs.forEach(t => {
-      t.panel.hidden = t !== tab;
-      t.link.toggleAttribute("aria-current", t === tab);
-    });
-    nav.href = tab.link.href;
-  }
+    tabs.forEach(t => { t.panel.hidden = t !== tab; });
+    if (!page.hidden) {
+      if (tab.link.pathname !== location.pathname) history.replaceState(null, "", tab.link.href);
+      tab.open();
+    }
+    markCurrent();
+  };
 
   const sendLive = () => send({ type: "live", on: tabs.some(t => t.live()) });
 
@@ -59,13 +67,14 @@ export function mount(page) {
     tabs = list.map(def => {
       const tab = old.find(t => t.name === def.name) || createTab(def);
       tab.link.textContent = def.title;
+      tab.link.dataset.title = `Domotique — ${def.title}`;
       tab.build(def.charts);
       return tab;
     });
     old.filter(t => !tabs.includes(t)).forEach(t => t.remove());
     bar.replaceChildren(...tabs.map(t => t.link));
     page.append(...tabs.map(t => t.panel));
-    show(tabs.length ? "" : "Aucun graphique : un fichier par sous-onglet dans dashboard/charts/.");
+    show(tabs.length ? "" : "Aucun graphique : un fichier par onglet dans dashboard/charts/.");
     select(shown);
   }
 
@@ -79,6 +88,7 @@ export function mount(page) {
     const nowButton = panel.querySelector(".now");
     const show = banner(panel);
     const link = el("a", { href: `/graphiques/${encodeURIComponent(def.name)}` });
+    let seen = false;  // historique lu à la première visite
     let period = PERIODS.find(([label]) => label === def.duration)?.[1] ?? DAY;
     let zoomed = false;
     let pending = false;  // valeurs reçues en Direct pendant le zoom, pas encore dessinées
@@ -108,12 +118,6 @@ export function mount(page) {
         } else {
           fromInput.value = localInput(start);  // la vue reste celle du direct, déjà chargée
         }
-      };
-      link.onclick = e => {
-        if (e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;  // nouvel onglet…
-        e.preventDefault();
-        if (link.pathname !== location.pathname) history.pushState(null, "", link.href);
-        select(def.name);
       };
     }
 
@@ -170,7 +174,7 @@ export function mount(page) {
         liveBox.checked = false;
         liveBox.onchange();
       }
-      if (m.type !== "datalog" || !liveBox.checked) return;
+      if (m.type !== "datalog" || !seen || !liveBox.checked) return;
       let changed = false;
       let at = 0;
       m.points.forEach(([path, t, value]) => views.forEach(v => v.chart.series.forEach((s, i) => {
@@ -202,11 +206,15 @@ export function mount(page) {
         box.replaceChildren();
         views = charts.map(view);
       }
-      if (!charts.length) {
-        show("Aucun graphique dans ce fichier.");
-        return;
-      }
-      refresh();
+      if (!charts.length) show("Aucun graphique dans ce fichier.");
+      else if (seen) refresh();
+    }
+
+    function open() {
+      if (seen) return;
+      seen = true;
+      sendLive();
+      if (charts.length) refresh();
     }
 
     function view(chart) {
@@ -222,18 +230,11 @@ export function mount(page) {
     }
 
     toolbar();
-    return { name: def.name, link, panel, build, receive, remove, live: () => liveBox.checked };
+    return { name: def.name, link, panel, build, open, receive, remove,
+      live: () => seen && liveBox.checked };
   }
 
-  window.addEventListener("popstate", () => {
-    if (nameOf(location.pathname)) select(nameOf(location.pathname));
-  });
   subscribe(receive);
-}
-
-// Nom du sous-onglet dans l'adresse (/graphiques/<nom>), "" sans.
-function nameOf(path) {
-  return decodeURIComponent(path.split("/")[2] || "");
 }
 
 // ms <-> valeur d'un <input type="datetime-local"> (heure locale, à la minute)

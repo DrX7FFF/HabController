@@ -20,6 +20,20 @@ export function banner(page) {
   };
 }
 
+// --- Menu ------------------------------------------------------------------
+
+// Marque l'onglet du menu de l'adresse en cours et prend son titre.
+export function markCurrent() {
+  document.querySelectorAll("nav a").forEach(a => {
+    if (a.pathname === location.pathname) {
+      a.setAttribute("aria-current", "page");
+      document.title = a.dataset.title;
+    } else {
+      a.removeAttribute("aria-current");
+    }
+  });
+}
+
 // --- API ---------------------------------------------------------------------
 
 // Réponse JSON de `url` ; une erreur porte le detail renvoyé par le serveur, sinon le statut.

@@ -1,9 +1,6 @@
-/* Onglet Graphiques : sous-onglets (un par fichier de dashboard/charts/), puis pour chacun sa
-   barre de réglages et ses graphiques. */
-.page-charts #tabs { display: flex; flex-wrap: wrap; gap: .3rem; margin-bottom: 1rem; }
-.page-charts #tabs a { padding: .4rem 1rem; color: #444; text-decoration: none;
-                       border: 2px solid #ccc; border-radius: .6rem; }
-.page-charts #tabs a[aria-current] { color: #000; font-weight: 600; border-color: var(--accent-border); }
+/* Onglets de graphiques (un par fichier de dashboard/charts/) : leurs liens dans le menu, puis
+   pour chacun sa barre de réglages et ses graphiques. */
+nav #chart-links { display: contents; }
 .page-charts .toolbar { display: flex; margin-bottom: 1rem; min-height: 2.6rem; }
 .page-charts .controls { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
 .page-charts .live { display: flex; align-items: center; gap: .4rem; padding: 0 .5rem; cursor: pointer; }
