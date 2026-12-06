@@ -438,6 +438,7 @@ fp2 = FP2(zonemapping={0: "Global", 1: "salon"})
 | Attribut                            | Type            | Lecture | Commande |
 |-------------------------------------|-----------------|---------|----------|
 | `zones.<alias>` ou `zones[<index>]` | bool (présence) | ✓       | —        |
+| `present`                           | bool (une zone occupée, Global compris) | ✓ | — |
 | `illuminance`                       | float, lux      | ✓       | —        |
 
 Chaque zone est repérée par son « Sensor Index » (caractéristique Aqara), comme dans
@@ -445,7 +446,8 @@ node-red-contrib-fp2 ; l'index 0 est la présence globale. `zonemapping` donne u
 index : `fp2.zones.salon` ou `fp2.zones[1]` (l'index est traduit en alias s'il en a un) ; sans
 alias : `fp2.zones[3]`. Un alias absent de `zonemapping` (faute de frappe) lève `AttributeError`. Nom dans l'état et le datalog : `zone.<alias>`. Déclencheur :
 `@fp2.event_zone`, `event.zonename` est l'alias de la zone, ou son index (`"3"`) si elle n'en a
-pas. Capteur : toute commande est refusée.
+pas. `@fp2.event_present` : présent dès la première zone occupée (Global arrive 1 s après),
+absent quand Global s'éteint. Capteur : toute commande est refusée.
 
 ### TV Samsung d'avant 2016 — `samsung`
 

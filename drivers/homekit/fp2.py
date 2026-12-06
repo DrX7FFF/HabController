@@ -10,7 +10,7 @@ from aiohomekit.model import Accessory
 from aiohomekit.model.characteristics import CharacteristicPermissions as Perms
 from aiohomekit.model.characteristics import CharacteristicsTypes as Types
 
-from core.base import EventFloat, EventSource, EventZone, PersistentDevice, State
+from core.base import EventBool, EventFloat, EventSource, EventZone, PersistentDevice, State
 from drivers.homekit import (
     ERRORS,
     PairingError,
@@ -79,7 +79,9 @@ class FP2(PersistentDevice):
     ERRORS = ERRORS
     FATAL = (PairingError,)
     illuminance = State[float]()  # lx
+    present = State[bool]()  # une zone occupée, Global compris (il couvre le passage de zone)
     event_illuminance = EventSource[EventFloat]()
+    event_present = EventSource[EventBool]()
     event_zone = EventSource[EventZone]()
 
     @staticmethod
@@ -221,6 +223,8 @@ class FP2(PersistentDevice):
                 FP2.illuminance.update(self, value)
             else:
                 self._set_zone(attr.removeprefix("zone."), bool(value))
+        if self._zones:  # après toutes les valeurs reçues : pas d'avis changé en cours de relecture
+            FP2.present.update(self, any(self._zones.values()))
 
     def _set_zone(self, zone: str, present: bool) -> None:
         old = self._zones.get(zone)
