@@ -27,13 +27,15 @@ const PLUG = [
 const call = (device, method, ...args) => send({ type: "call", device, method, args });
 
 // Les contrôles ne sont pas écrasés par un événement pendant qu'on les manipule.
-function slider(dev, name, method, text, min, max) {
+function slider(dev, name, method, text, unit, min, max) {
   const input = el("input", { type: "range", min, max });
+  const value = el("span");
+  const show = () => { value.textContent = `${input.value}${unit}`; };
   let busy = false;
-  input.oninput = () => { busy = true; };
+  input.oninput = () => { busy = true; show(); };
   input.onchange = () => { call(dev, method, +input.value); busy = false; };
-  return { el: el("label", {}, text, input),
-    set: s => { if (!busy && s[name] !== undefined) input.value = s[name]; } };
+  return { el: el("label", {}, el("span", {}, `${text} : `, value), input),
+    set: s => { if (!busy && s[name] !== undefined) { input.value = s[name]; show(); } } };
 }
 
 function colorPicker(dev) {
@@ -116,8 +118,8 @@ const WIDGETS = {
   vacuum: dev => vacuum(dev),
   light: (dev, m) => [
     power(dev),
-    m.brightness === "tracked" && slider(dev, "brightness", "set_brightness", "Intensité", 1, 100),
-    m.color_temp === "tracked" && slider(dev, "color_temp", "set_color_temp", "Température", 1700, 6500),
+    m.brightness === "tracked" && slider(dev, "brightness", "set_brightness", "Intensité", " %", 1, 100),
+    m.color_temp === "tracked" && slider(dev, "color_temp", "set_color_temp", "Température", "", 1700, 6500),
     m.rgb === "tracked" && colorPicker(dev),
   ].filter(Boolean),
 };
