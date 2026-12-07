@@ -116,12 +116,20 @@ class DeviceTest(AutomationTestCase):
         await base.cancel()  # ne doit pas tourner à vide
 
 
+
+def feed(device, values: dict[str, object]) -> None:
+    """Valeurs reçues par le FP2 : {"illuminance" ou nom de zone: valeur}."""
+    device._mapping = {(1, i): None if name == "illuminance" else name
+                       for i, name in enumerate(values)}
+    device._apply({(1, i): {"value": value} for i, value in enumerate(values.values())})
+
+
 class AttributeTest(AutomationTestCase):
     """Attributs en lecture (fp2.illuminance), actions en méthodes (salon.switch(True))."""
 
     def test_read_is_live_state_none_when_unknown(self):
         fp = make_fp2(zonemapping={2: "cuisine"})
-        fp._apply_values({"illuminance": 42.5, "zone.cuisine": True, "zone.3": False})
+        feed(fp, {"illuminance": 42.5, "cuisine": True, "3": False})
         fp._set_connected(True, synced=True)
         self.assertEqual(fp.illuminance, 42.5)
         self.assertTrue(fp.connected)
@@ -132,7 +140,7 @@ class AttributeTest(AutomationTestCase):
         self.assertFalse(fp.connected)
         self.assertIsNone(fp.zones.cuisine)
         fp._set_connected(True, synced=True)
-        fp._apply_values({"illuminance": 10.0})
+        feed(fp, {"illuminance": 10.0})
         self.assertEqual(fp.illuminance, 10.0)
         with self.assertRaises(AttributeError):
             _ = fp.zones.cuisinne  # faute de frappe : signalée par Python
@@ -383,7 +391,7 @@ class PresenceRuleTest(AutomationTestCase):
         self.pairing = FakePairing()
         task = asyncio.create_task(self.fp._serve(self.pairing))
         self.addAsyncCleanup(self.cancel, task)
-        await until(lambda: self.fp._pairing is not None)
+        await until(lambda: self.fp.state().get("connected"))
         await self.idle()
 
     def fake_switch(self, dev):
@@ -423,7 +431,7 @@ class PresenceRuleTest(AutomationTestCase):
         self.pairing.emit("event", {presence_key(0): {"value": 1}})
         await self.idle()
         before = {k: list(v) for k, v in self.commands.items()}
-        self.pairing.emit("availability", False)
+        self.fp._set_connected(False)  # session perdue (PersistentDevice._run)
         await self.idle()
         self.assertEqual(self.commands, before)
 
@@ -561,9 +569,9 @@ class EventTest(AutomationTestCase):
         async def lux(event):
             seen.append(("lux", event.old, event.new))
 
-        device._apply_values({"zone.Global": True, "illuminance": 12.0})
+        feed(device, {"Global": True, "illuminance": 12.0})
         device._set_connected(True, synced=True)
-        device._apply_values({"zone.Global": False, "zone.3": True, "illuminance": 12.0})
+        feed(device, {"Global": False, "3": True, "illuminance": 12.0})
         await self.idle()
         self.assertEqual(
             seen,

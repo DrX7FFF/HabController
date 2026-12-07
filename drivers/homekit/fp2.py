@@ -2,8 +2,6 @@
 
 import asyncio
 import logging
-from collections.abc import Callable
-from dataclasses import dataclass, field
 from typing import override
 
 from aiohomekit.model import Accessory
@@ -23,29 +21,17 @@ from drivers.homekit import (
 log = logging.getLogger(__name__)
 
 FIND_TIMEOUT = 30  # s, attente de l'accessoire sur le réseau (mDNS)
-POLL_TIMEOUT = 10  # s, au-delà la connexion est tenue pour morte
 
 SENSOR_INDEX = "C8622A33-826A-4DD3-9BE9-D496361F29BB"  # propre à Aqara
 
 Key = tuple[int, int]  # (aid, iid) : une caractéristique HomeKit
-
-
-@dataclass
-class Entity:
-    attr: str
-    cast: Callable
-
-
-@dataclass
-class Mapping:
-    entities: dict[Key, Entity] = field(default_factory=dict)
-    event_keys: set[Key] = field(default_factory=set)
+Mapping = dict[Key, str | None]  # capteur suivi -> nom de sa zone, None pour la luminosité
 
 
 def _zone_name(index: int | None, key: Key, aliases: dict[int, str]) -> str:
     if index is None:  # capteur sans « Sensor Index » : repli sur ses identifiants HomeKit
-        return f"zone.{key[0]}_{key[1]}"
-    return f"zone.{aliases.get(index, index)}"
+        return f"{key[0]}_{key[1]}"
+    return str(aliases.get(index, index))
 
 
 def build_mapping(accessories: list[dict], aliases: dict[int, str] | None = None) -> Mapping:
@@ -55,7 +41,7 @@ def build_mapping(accessories: list[dict], aliases: dict[int, str] | None = None
     pour la présence, son « Sensor Index » qui donne le nom de la zone.
     """
     aliases = aliases or {}
-    mapping = Mapping()
+    mapping: Mapping = {}
     tracked = [Types.OCCUPANCY_DETECTED, Types.LIGHT_LEVEL_CURRENT]
     for accessory in map(Accessory.create_from_dict, accessories):
         for service in accessory.services:
@@ -63,12 +49,11 @@ def build_mapping(accessories: list[dict], aliases: dict[int, str] | None = None
                 if Perms.events not in char.perms:
                     continue
                 key = (accessory.aid, char.iid)
-                if char.type == Types.LIGHT_LEVEL_CURRENT:
-                    mapping.entities[key] = Entity("illuminance", float)
-                else:
-                    zone = _zone_name(service.value(SENSOR_INDEX), key, aliases)
-                    mapping.entities[key] = Entity(zone, bool)
-    mapping.event_keys = set(mapping.entities)
+                mapping[key] = (
+                    None
+                    if char.type == Types.LIGHT_LEVEL_CURRENT
+                    else _zone_name(service.value(SENSOR_INDEX), key, aliases)
+                )
     return mapping
 
 
@@ -102,9 +87,7 @@ class FP2(PersistentDevice):
             for index, alias in (zonemapping or {}).items()
             if str(index).isdigit()
         }
-        self._subscribed: set[Key] = set()  # abonnements actifs sur la connexion courante
-        self._mapping = Mapping()
-        self._pairing = None  # défini une fois la première lecture faite
+        self._mapping: Mapping = {}
 
     @property
     def zones(self) -> "Zones":
@@ -147,82 +130,73 @@ class FP2(PersistentDevice):
             await self._serve(pairing)
 
     async def _serve(self, pairing) -> None:
+        interval = pairing.poll_interval.total_seconds()
+        config_changed = asyncio.Event()  # zones modifiées dans l'appli Aqara
+        timer: asyncio.Timeout | None = None  # attente de la prochaine lecture
+
+        def on_event(updates: dict[Key, dict]) -> None:
+            self._apply(updates)
+            if timer is not None:  # un événement prouve la connexion vivante : lecture repoussée
+                timer.reschedule(asyncio.get_running_loop().time() + interval)
+
         stops = [
-            pairing.dispatcher_connect(self._on_event),
-            pairing.dispatcher_availability_changed(self._on_availability),
-            pairing.dispatcher_connect_config_changed(self._on_config),
+            pairing.dispatcher_connect(on_event),
+            pairing.dispatcher_connect_config_changed(lambda _num: config_changed.set()),
         ]
-        self._subscribed = set()  # nouvelle connexion : aucun abonnement
         try:
             await self._sync(pairing)
-            self._pairing = pairing
-            # La bibliothèque se reconnecte seule et nous prévient, mais ne voit pas une connexion
-            # morte sans fermeture TCP : lecture au rythme qu'elle préconise, un échec relance tout.
+            # La bibliothèque se reconnecte seule, mais ne voit pas une connexion morte sans
+            # fermeture TCP : lecture après `interval` sans événement, un échec relance tout.
             while True:
-                await asyncio.sleep(pairing.poll_interval.total_seconds())
-                async with asyncio.timeout(POLL_TIMEOUT):
+                try:
+                    async with asyncio.timeout(interval) as timer:
+                        await config_changed.wait()
+                except TimeoutError:
                     await self._read(pairing)
+                    continue
+                finally:
+                    timer = None
+                config_changed.clear()
+                await self._sync(pairing)
         finally:
             for stop in stops:
                 stop()
-            self._pairing = None
 
     # --- état ---------------------------------------------------------------
 
     async def _sync(self, pairing) -> None:
-        """Relit les accessoires, refait mapping et abonnements, puis lit les valeurs.
-
-        Mapping et valeurs ne sont remplacés qu'une fois tout lu : en cas d'échec, l'ancien état
-        est conservé tel quel.
-        """
+        """Relit les accessoires, refait table des capteurs et abonnements, puis lit les valeurs."""
         mapping = build_mapping(await pairing.list_accessories_and_characteristics(), self._aliases)
-        if removed := self._subscribed - mapping.event_keys:
+        if removed := pairing.subscriptions - mapping.keys():
             await pairing.unsubscribe(removed)
-            self._subscribed -= removed
-        if added := mapping.event_keys - self._subscribed:
+        self._mapping = mapping  # après le désabonnement : plus d'événement de capteur retiré
+        if added := mapping.keys() - pairing.subscriptions:
             results = await pairing.subscribe(sorted(added)) or {}
-            refused = {key for key, value in results.items() if value.get("status", 0) != 0}
-            if refused:
-                log.warning("%s : abonnement refusé pour %s", self.id, sorted(refused))
-            self._subscribed |= added - refused
-        values: dict[str, bool | float] = {}
-        if mapping.entities:
-            values = self._convert(
-                mapping, await pairing.get_characteristics(list(mapping.entities))
-            )
-        self._mapping = mapping
-        self._zones = {}
-        self._apply_values(values)
-        self._set_connected(pairing.is_available, synced=True)
+            if refused := sorted(key for key, value in results.items() if value["status"] != 0):
+                log.warning("%s : abonnement refusé pour %s", self.id, refused)
+        values = await pairing.get_characteristics(list(mapping))
+        self._zones = {}  # vidées une fois les valeurs reçues : jamais vides pendant l'attente
+        self._apply(values)
+        self._set_connected(True, synced=True)
 
     async def _read(self, pairing) -> None:
-        if self._mapping.entities:
-            self._apply(await pairing.get_characteristics(list(self._mapping.entities)))
-
-    def _convert(self, mapping: Mapping, updates: dict[Key, dict]) -> dict[str, bool | float]:
-        values: dict[str, bool | float] = {}
-        for key, result in updates.items():
-            entity = mapping.entities.get(key)
-            if entity is None or "value" not in result:
-                continue
-            try:
-                values[entity.attr] = entity.cast(result["value"])
-            except (TypeError, ValueError):
-                log.warning(
-                    "%s : valeur illisible pour %s : %r", self.id, entity.attr, result["value"]
-                )
-        return values
+        self._apply(await pairing.get_characteristics(list(self._mapping)))
 
     def _apply(self, updates: dict[Key, dict]) -> None:
-        self._apply_values(self._convert(self._mapping, updates))
-
-    def _apply_values(self, values: dict[str, bool | float]) -> None:
-        """Valeurs converties : luminosité dans son attribut, présences dans les zones."""
-        for attr, value in values.items():
-            if attr == "illuminance":
-                FP2.illuminance.update(self, value)
+        """Valeurs reçues (événement ou lecture) : luminosité ou zone, puis présence."""
+        for key, result in updates.items():
+            if "value" not in result:  # caractéristique en erreur
+                continue
+            zone = self._mapping[key]
+            if zone is None:
+                try:
+                    FP2.illuminance.update(self, float(result["value"]))
+                except (TypeError, ValueError):
+                    log.warning(
+                        "%s : valeur illisible pour illuminance : %r", self.id, result["value"]
+                    )
             else:
-                self._set_zone(attr.removeprefix("zone."), bool(value))
+                self._set_zone(zone, bool(result["value"]))
         if self._zones:  # après toutes les valeurs reçues : pas d'avis changé en cours de relecture
             FP2.present.update(self, any(self._zones.values()))
 
@@ -247,36 +221,6 @@ class FP2(PersistentDevice):
     def _reset(self) -> None:
         self._zones = {}
         super()._reset()
-
-    # --- événements de la bibliothèque (appelés dans la boucle asyncio) ------
-
-    def _on_event(self, updates: dict[Key, dict]) -> None:
-        if updates:  # un dictionnaire vide signale seulement une reconnexion
-            self._apply(updates)
-
-    def _on_availability(self, available: bool) -> None:
-        if available == self._connected:
-            return
-        self._set_connected(available)
-        if available and self._pairing is not None:  # sinon synchro initiale en cours
-            self._spawn(self._resync(self._pairing))  # l'état a pu changer pendant la coupure
-
-    def _on_config(self, _config_num: int) -> None:
-        """L'accessoire a changé de configuration (zones modifiées dans l'appli Aqara)."""
-        if self._pairing is not None:
-            self._spawn(self._resync(self._pairing, full=True))
-
-    async def _resync(self, pairing, full: bool = False) -> None:
-        try:
-            if full:
-                await self._sync(pairing)
-            else:
-                await self._read(pairing)
-                self._set_connected(True, synced=True)
-        except ERRORS as err:
-            log.warning(
-                "%s : lecture de l'état impossible (%s : %s)", self.id, type(err).__name__, err
-            )
 
 
 class Zones:

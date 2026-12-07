@@ -1,4 +1,5 @@
 A revoir :
+Défauts de communication : enregistrer les déconnexions et reconnexions des équipements (datalog), pour expliquer après coup un trou de détection (ex. FP2 muet le 2026-11-09 à 09:02 alors que le couloir détectait).
 Synthèse en page web (le fichier temp/devices.yaml existe) : équipements logiques avec leur physique (id, nom, pilote, fichier, identité physique, connecté), logiques sans physique, liens orphelins.
 
 Alertes : équipement qui ne vit plus, pile faible.

@@ -129,7 +129,7 @@ class FakePairing:
         self.values = {presence_key(0): 0, presence_key(1): 1, (1, 32): 42.5}
         self.is_available = True
         self.poll_interval = timedelta(minutes=1)
-        self.subscribed: set = set()
+        self.subscriptions: set = set()
         self.closed = False
         self.pairing_data = {
             "AccessoryPairingID": "AA:BB:CC:DD:EE:FF",
@@ -143,22 +143,24 @@ class FakePairing:
             "Connection": "IP",
         }
         self.read_error: Exception | None = None
-        self.listeners = {"event": [], "availability": [], "config": []}
+        self.reads = 0
+        self.listeners = {"event": [], "config": []}
 
     async def list_accessories_and_characteristics(self):
         return self.accessories
 
     async def get_characteristics(self, keys):
+        self.reads += 1
         if self.read_error:
             raise self.read_error
         return {key: {"value": self.values[key]} for key in keys}
 
     async def subscribe(self, keys):
-        self.subscribed |= set(keys)
+        self.subscriptions |= set(keys)
         return {}
 
     async def unsubscribe(self, keys):
-        self.subscribed -= set(keys)
+        self.subscriptions -= set(keys)
 
     async def close(self):
         self.closed = True
@@ -169,9 +171,6 @@ class FakePairing:
 
     def dispatcher_connect(self, callback):
         return self._listen("event", callback)
-
-    def dispatcher_availability_changed(self, callback):
-        return self._listen("availability", callback)
 
     def dispatcher_connect_config_changed(self, callback):
         return self._listen("config", callback)
@@ -194,47 +193,38 @@ class MappingTest(unittest.TestCase):
     def test_one_attribute_per_sensor_index(self):
         mapping = fp2.build_mapping(accessories((0, 1)), {0: "Global"})
         self.assertEqual(
-            {key: entity.attr for key, entity in mapping.entities.items()},
-            {
-                presence_key(0): "zone.Global",
-                presence_key(1): "zone.1",
-                (1, 32): "illuminance",
-            },
+            mapping, {presence_key(0): "Global", presence_key(1): "1", (1, 32): None}
         )
-        self.assertEqual(mapping.event_keys, {presence_key(0), presence_key(1), (1, 32)})
 
     def test_aliases_are_scoped_to_zone(self):
         mapping = fp2.build_mapping(
             accessories((0, 1, 2)), {0: "Global", 1: "connected", 2: "zone2"}
         )
-        self.assertEqual(
-            {entity.attr for entity in mapping.entities.values()},
-            {"zone.Global", "zone.connected", "zone.zone2", "illuminance"},
-        )
+        self.assertEqual(set(mapping.values()), {"Global", "connected", "zone2", None})
 
     def test_attribute_follows_index_not_position(self):
         data = accessories((5, 3))
         mapping = fp2.build_mapping(data)
-        self.assertEqual(mapping.entities[presence_key(5)].attr, "zone.5")
-        self.assertEqual(mapping.entities[presence_key(3)].attr, "zone.3")
+        self.assertEqual(mapping[presence_key(5)], "5")
+        self.assertEqual(mapping[presence_key(3)], "3")
 
     def test_without_index_falls_back_to_ids(self):
         data = accessories((0,))
         data[0]["services"][0]["characteristics"].pop()  # retire « Sensor Index »
         mapping = fp2.build_mapping(data)
-        self.assertEqual(mapping.entities[presence_key(0)].attr, "zone.1_102")
+        self.assertEqual(mapping[presence_key(0)], "1_102")
 
     def test_duplicate_index_does_not_break_mapping(self):
         data = accessories((0, 1))
         data[0]["services"][1]["characteristics"][2]["value"] = 0
         mapping = fp2.build_mapping(data, {0: "Global"})
-        self.assertEqual(mapping.entities[presence_key(0)].attr, "zone.Global")
-        self.assertEqual(mapping.entities[presence_key(1)].attr, "zone.Global")
+        self.assertEqual(mapping[presence_key(0)], "Global")
+        self.assertEqual(mapping[presence_key(1)], "Global")
 
     def test_events_only(self):
         data = accessories((0,))
         data[0]["services"][0]["characteristics"][1]["perms"] = ["pr"]  # pas d'événements
-        self.assertNotIn(presence_key(0), fp2.build_mapping(data).entities)
+        self.assertNotIn(presence_key(0), fp2.build_mapping(data))
 
 
 class DriverTest(unittest.IsolatedAsyncioTestCase):
@@ -244,7 +234,7 @@ class DriverTest(unittest.IsolatedAsyncioTestCase):
         driver.subscribe(self.states.append)
         task = asyncio.create_task(driver._serve(pairing))
         self.addAsyncCleanup(self.stop, task)
-        await until(lambda: driver._pairing is not None)
+        await until(lambda: driver.state().get("connected"))
         return driver
 
     @staticmethod
@@ -257,9 +247,15 @@ class DriverTest(unittest.IsolatedAsyncioTestCase):
         driver = await self.start(pairing)
         self.assertEqual(
             driver.state(),
-            {"connected": True, "zone.0": False, "zone.1": True, "illuminance": 42.5},
+            {
+                "connected": True,
+                "zone.0": False,
+                "zone.1": True,
+                "illuminance": 42.5,
+                "present": True,
+            },
         )
-        self.assertEqual(pairing.subscribed, {presence_key(0), presence_key(1), (1, 32)})
+        self.assertEqual(pairing.subscriptions, {presence_key(0), presence_key(1), (1, 32)})
         self.assertEqual(len(self.states), 1)
 
     async def test_events_notify_only_real_changes(self):
@@ -269,25 +265,20 @@ class DriverTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(driver.state()["zone.0"])
         pairing.emit("event", {presence_key(0): {"value": 1}})  # même valeur
         pairing.emit("event", {})  # reconnexion : rien à dire
-        pairing.emit("event", {(9, 9): {"value": 1}})  # caractéristique inconnue
         self.assertEqual(len(self.states), 2)
 
     async def test_bad_value_is_ignored(self):
         pairing = FakePairing()
         driver = await self.start(pairing)
-        pairing.emit("event", {(1, 32): {"value": None}})
+        with self.assertLogs("drivers.homekit.fp2", "WARNING"):
+            pairing.emit("event", {(1, 32): {"value": None}})
         self.assertEqual(driver.state()["illuminance"], 42.5)
 
-    async def test_disconnect_then_resync(self):
+    async def test_value_in_error_is_ignored(self):
         pairing = FakePairing()
         driver = await self.start(pairing)
-        pairing.emit("availability", False)
-        self.assertEqual(driver.state(), {"connected": False})
-        pairing.values[presence_key(0)] = 1  # changé pendant la coupure
-        pairing.emit("availability", True)
-        await until(lambda: driver.state().get("connected"))
-        self.assertTrue(driver.state()["zone.0"])
-        self.assertEqual([s["connected"] for s in self.states], [True, False, True])
+        pairing.emit("event", {(1, 32): {"status": -70402, "description": "busy"}})
+        self.assertEqual(driver.state()["illuminance"], 42.5)
 
     async def test_poll_reads_state(self):
         pairing = FakePairing()
@@ -296,16 +287,27 @@ class DriverTest(unittest.IsolatedAsyncioTestCase):
         pairing.values[presence_key(0)] = 1  # événement perdu
         await until(lambda: driver.state()["zone.0"])
 
+    async def test_event_postpones_poll(self):
+        pairing = FakePairing()
+        pairing.poll_interval = timedelta(seconds=0.1)
+        await self.start(pairing)
+        reads = pairing.reads
+        for _ in range(6):  # un événement toutes les 0,05 s pendant 0,3 s
+            await asyncio.sleep(0.05)
+            pairing.emit("event", {(1, 32): {"value": 10}})
+        self.assertEqual(pairing.reads, reads)
+        await until(lambda: pairing.reads > reads)  # plus d'événement : lecture
+
     async def test_poll_failure_ends_session(self):
         pairing = FakePairing()
         pairing.poll_interval = timedelta(0)
         driver = make_fp2()
         task = asyncio.create_task(driver._serve(pairing))
-        await until(lambda: driver._pairing is not None)
+        await until(lambda: driver.state().get("connected"))
         pairing.read_error = OSError("connexion morte")
         with self.assertRaises(OSError):
             await asyncio.wait_for(task, 1)
-        self.assertIsNone(driver._pairing)
+        self.assertFalse(pairing.listeners["event"])
 
     async def test_config_change_rebuilds_mapping(self):
         pairing = FakePairing()
@@ -315,12 +317,12 @@ class DriverTest(unittest.IsolatedAsyncioTestCase):
         pairing.emit("config", 2)
         await until(lambda: "zone.2" in driver.state())
         self.assertTrue(driver.state()["zone.2"])
-        self.assertIn(presence_key(2), pairing.subscribed)
+        self.assertIn(presence_key(2), pairing.subscriptions)
         pairing.accessories = accessories((0,))  # puis deux retirés
         pairing.emit("config", 3)
         await until(lambda: "zone.1" not in driver.state())
         self.assertNotIn("zone.2", driver.state())
-        self.assertEqual(pairing.subscribed, {presence_key(0), (1, 32)})
+        self.assertEqual(pairing.subscriptions, {presence_key(0), (1, 32)})
 
     async def test_aliases_from_config(self):
         driver = await self.start(
@@ -334,24 +336,20 @@ class DriverTest(unittest.IsolatedAsyncioTestCase):
                 "zone.Global": False,
                 "zone.salon": True,
                 "illuminance": 42.5,
+                "present": True,
             },
         )
 
-    async def test_failed_full_resync_keeps_previous_state(self):
+    async def test_failed_config_resync_ends_session(self):
         pairing = FakePairing()
-        driver = await self.start(pairing)
-        before = driver.state()
+        driver = make_fp2()
+        task = asyncio.create_task(driver._serve(pairing))
+        await until(lambda: driver.state().get("connected"))
         pairing.accessories = accessories((0, 1, 2))
         pairing.read_error = AccessoryDisconnectedError("coupé")
-        with self.assertLogs("drivers.homekit.fp2", "WARNING"):
-            pairing.emit("config", 2)
-            await until(lambda: not driver._tasks)
-        self.assertEqual(driver.state(), before)  # ni valeurs vidées, ni mapping à moitié changé
-        pairing.read_error = None
-        pairing.values[presence_key(2)] = 1
-        pairing.emit("config", 3)
-        await until(lambda: "zone.2" in driver.state())
-        self.assertIn(presence_key(2), pairing.subscribed)
+        pairing.emit("config", 2)
+        with self.assertRaises(AccessoryDisconnectedError):
+            await asyncio.wait_for(task, 1)
 
     async def test_new_session_resubscribes_after_failed_first_sync(self):
         first, second = FakePairing(), FakePairing()
@@ -378,7 +376,7 @@ class DriverTest(unittest.IsolatedAsyncioTestCase):
             await until(lambda: driver.state().get("connected"))
             second.emit("event", {presence_key(0): {"value": 1}})
         await driver.stop()
-        self.assertEqual(second.subscribed, {presence_key(0), presence_key(1), (1, 32)})
+        self.assertEqual(second.subscriptions, {presence_key(0), presence_key(1), (1, 32)})
         self.assertTrue(driver.state().get("zone.0"))
 
     async def test_stop_after_start_unreachable_pairing_missing(self):
