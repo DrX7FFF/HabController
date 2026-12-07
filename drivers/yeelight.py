@@ -1,4 +1,3 @@
-import logging
 from collections.abc import Awaitable, Callable
 from functools import partial
 from typing import TypedDict, override
@@ -14,8 +13,6 @@ from yeelight.aio import KEY_CONNECTED, AsyncBulb
 
 from core.base import DeviceError, IPDevice, NetworkDevice, Retry, describe
 from core.light import TypeLight, rgb_bytes
-
-log = logging.getLogger(__name__)
 
 ERRORS = (BulbException, OSError)  # erreurs du protocole ou du réseau
 PROPERTIES = ["power", "bright", "ct", "rgb"]
@@ -89,12 +86,7 @@ class YeelightBulb(TypeLight, IPDevice, NetworkDevice):
             TypeLight.rgb.update(self, f"#{int(str(props['rgb'])):06x}")
 
     async def _refresh(self, bulb: AsyncBulb) -> None:
-        try:
-            props: dict[str, object] = await bulb.async_get_properties(PROPERTIES)
-        except ERRORS as err:
-            log.warning("%s : lecture de l'état impossible (%s)", self.id, err)
-            return
-        self._merge(props)
+        self._merge(await bulb.async_get_properties(PROPERTIES))
         self._set_connected(True, synced=True)
 
     # --- commandes ----------------------------------------------------------
