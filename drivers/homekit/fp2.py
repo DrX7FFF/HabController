@@ -136,7 +136,8 @@ class FP2(PersistentDevice):
 
         def on_event(updates: dict[Key, dict]) -> None:
             self._apply(updates)
-            if timer is not None:  # un événement prouve la connexion vivante : lecture repoussée
+            # un événement prouve la connexion vivante : lecture repoussée
+            if timer is not None and not timer.expired():
                 timer.reschedule(asyncio.get_running_loop().time() + interval)
 
         stops = [
