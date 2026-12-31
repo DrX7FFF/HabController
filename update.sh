@@ -7,18 +7,19 @@ PIP="$REPO_DIR/.venv/bin/pip"
 DIETPI_UPDATE=/boot/dietpi/dietpi-update
 
 lister() {
-    echo "=== apt ==="
-    sudo apt update && apt list --upgradable
+    sudo apt-get update -qq || echo "Échec du contrôle apt"
+    apt list --upgradable 2>/dev/null | grep / | sed 's/^/apt : /'
 
-    echo "=== pip ==="
+    sortie=$(sudo "$DIETPI_UPDATE" 2 2>&1 </dev/null)
+    grep -q "Got valid latest version" <<< "$sortie" || echo "$sortie"
+    [ -f /run/dietpi/.update_available ] && echo "DietPi : $(cat /run/dietpi/.update_available)"
+    [ -f /run/dietpi/.live_patches ] && echo "DietPi : correctifs disponibles"
+
     if sortie=$("$PIP" install --upgrade --dry-run -r "$REPO_DIR/requirements.txt"); then
-        grep "^Would install" <<< "$sortie" || echo "À jour"
+        grep "^Would install" <<< "$sortie"
     else
         echo "Échec du contrôle pip"
     fi
-
-    echo "=== DietPi ==="
-    sudo "$DIETPI_UPDATE" 2
 }
 
 installer() {
@@ -28,11 +29,11 @@ installer() {
     echo "=== Installation apt ==="
     sudo apt upgrade || exit 1
 
-    echo "=== Installation pip ==="
-    "$PIP" install --upgrade -r "$REPO_DIR/requirements.txt" || exit 1
-
     echo "=== Installation DietPi ==="
     sudo "$DIETPI_UPDATE"
+
+    echo "=== Installation pip ==="
+    "$PIP" install --upgrade -r "$REPO_DIR/requirements.txt" || exit 1
 }
 
 case "$1" in
