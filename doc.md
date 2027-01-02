@@ -144,6 +144,28 @@ async def start():
 Un script se journalise avec `log` (fourni par `from core.automation import *`) : chaque ligne
 indique le fichier du script, ex. `presence : porte ouverte : True`.
 
+## Secrets
+
+Chiffrés dans `habctrl.toml` avec la clé `[paths] key` (par défaut `../habctrl.key`). Secret
+illisible : erreur au journal, datalog ou notifications désactivés, le reste fonctionne.
+
+```toml
+[firebase]                # base et compte de service du datalog
+url = "https://<base>.firebaseio.com"
+client_email = "…"
+token_uri = "https://oauth2.googleapis.com/token"
+private_key = "…"         # chiffré
+
+[ntfy]                    # topics des notifications
+notify = "…"              # chiffré
+reply = "…"               # chiffré
+```
+
+Chiffrer une valeur (la coller, puis Entrée et Ctrl+D), depuis HabController :
+```bash
+.venv/bin/python -c "import sys; from core import KEY_FILE, Fernet; print(Fernet(KEY_FILE.read_text().strip()).encrypt(sys.stdin.read().strip().encode()).decode())"
+```
+
 ## Datalog
 
 Historique des valeurs dans Firebase (Realtime Database). Schéma :
@@ -164,8 +186,6 @@ record("deshum/dewPoint", 12.4, at=event.time)   # horodaté à l'événement
 Réglages (`datalog.toml` à la racine de HabConfig, rechargeable seul) :
 
 ```toml
-url = "https://<base>.firebaseio.com"
-credentials = "../HabSecrets/firebase.json"   # clé du compte de service, relative à HabConfig
 retention = "30d"                              # par défaut ; unités h, d, y
 
 [devices.prise_salon]

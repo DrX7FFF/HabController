@@ -8,6 +8,7 @@ zha
 websockets
 aiohomekit
 google-auth[requests]
+cryptography
 python-miio
 click<8.2  # python-miio 0.5.12 ne fonctionne pas avec click 8.2
 aiohttp

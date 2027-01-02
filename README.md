@@ -28,10 +28,11 @@ Version cible : Python 3.13
   l'appareil que le pilote ne gère pas, sous son nom Zigbee) ; enfin les clusters propres au
   fabricant (`proprietary`). S'il y a une anomalie d'appairage, un avertissement dans le journal
   renvoie à ce fichier.
-- **Secrets** (hors dépôt : `../HabSecrets`) : `firebase.json`, clé du compte de service
-  Firebase pour le datalog (`datalog.toml`, voir `doc.md`).
+- **Secrets** : chiffrés dans `habctrl.toml` (`[firebase]`, `[ntfy]`, voir `doc.md`), avec une
+  clé unique hors dépôt, `../habctrl.key`.
 
-Emplacements modifiables : configuration avec `HABCTRL_CONFIG`, temp/ avec `[paths] temp` de `habctrl.toml`.
+Emplacements modifiables : configuration avec `HABCTRL_CONFIG`, temp/ et clé des secrets
+avec `[paths] temp` et `key` de `habctrl.toml`.
 Niveau d'un journal (diagnostic, pris en compte au redémarrage) : `[global] loglevels` de
 `habctrl.toml`, ex. `loglevels = { bellows = "DEBUG", zigpy = "DEBUG" }`.
 Contrôle de l'heure avant tout enregistrement du datalog : `[global] timesyncctrl` de `habctrl.toml`,

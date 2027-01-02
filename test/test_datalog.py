@@ -27,9 +27,8 @@ class FakeDevice(Device):
             self._broadcast()
 
 
+URL = "https://base.example/"
 CONF = {
-    "url": "https://base.example/",
-    "credentials": "absent.json",
     "retention": "30d",
     "devices": {
         "prise": {"on": {}, "active_power": {"hysteresis": 5, "retention": "1y"}},
@@ -43,7 +42,7 @@ class DatalogTestCase(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.prise = FakeDevice("prise")
         self.fp2 = FakeDevice("fp2")
-        self.log = datalog.Datalog(CONF, {"prise": self.prise, "fp2": self.fp2})
+        self.log = datalog.Datalog(CONF, {"prise": self.prise, "fp2": self.fp2}, URL, mock.Mock())
         self.requests: list[tuple] = []
         self.answers: list = []  # réponses successives du faux Firebase (exception = échec)
         patcher = mock.patch.object(self.log, "_request", self.fake_request)
@@ -230,19 +229,22 @@ class ConfigTest(unittest.TestCase):
             datalog.duration_ms("3 semaines")
 
     def test_unknown_device_ignored(self):
+        conf = {**CONF, "devices": {"fantome": {"on": {}}}}
         with self.assertLogs("core.datalog", "ERROR"):
-            log = datalog.Datalog({**CONF, "devices": {"fantome": {"on": {}}}}, {})
+            log = datalog.Datalog(conf, {}, URL, mock.Mock())
         self.assertEqual(log.watched, {})
 
     def test_unknown_measure_warned_and_kept(self):
-        log = datalog.Datalog(CONF, {"prise": FakeDevice("prise"), "fp2": FakeDevice("fp2")})
+        devices: dict[str, Device] = {"prise": FakeDevice("prise"), "fp2": FakeDevice("fp2")}
+        log = datalog.Datalog(CONF, devices, URL, mock.Mock())
         with self.assertLogs("core.datalog", "WARNING") as logs:
             log.check()
         self.assertIn("prise.on : mesure inconnue", logs.output[0])
         self.assertIn("on", log.watched["prise"])
 
     def test_retention_per_attribute(self):
-        log = datalog.Datalog(CONF, {"prise": FakeDevice("prise"), "fp2": FakeDevice("fp2")})
+        devices: dict[str, Device] = {"prise": FakeDevice("prise"), "fp2": FakeDevice("fp2")}
+        log = datalog.Datalog(CONF, devices, URL, mock.Mock())
         self.assertEqual(log.retention["devices/prise/active_power"], datalog.duration_ms("1y"))
         self.assertEqual(log.retention["devices/prise/on"], datalog.duration_ms("30d"))
 

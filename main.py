@@ -119,7 +119,7 @@ def init_message() -> dict:
 
 
 def push_state() -> dict:
-    return {"topic": notifier.topic, "pong": pong}
+    return {"topic": notifier.topic if notifier else "désactivé", "pong": pong}
 
 
 def set_pong(value: int | None) -> None:
@@ -293,7 +293,8 @@ async def lifespan(_app: FastAPI):
     global boot_commit
     (CONFIG_DIR / "packageversion.txt").write_text("".join(sorted(
         (f"{d.name}=={d.version}\n" for d in distributions()), key=str.lower)), encoding="utf-8")
-    await notifier.start()
+    if notifier:
+        await notifier.start()
     await start()
     if config_errors():
         log.warning("Configuration : %d erreur(s)", len(config_errors()))
@@ -303,7 +304,8 @@ async def lifespan(_app: FastAPI):
         log.warning("HabController : commit en marche inconnu (%s)", err)
     yield
     await stop()
-    await notifier.stop()
+    if notifier:
+        await notifier.stop()
 
 
 app = FastAPI(lifespan=lifespan)

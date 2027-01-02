@@ -13,7 +13,7 @@ from google.auth.exceptions import GoogleAuthError
 from google.auth.transport.requests import Request
 from google.oauth2.service_account import Credentials
 
-from core import CONFIG_DIR, read_toml, settings
+from core import CONFIG_DIR, read_toml, secret, settings
 from core.base import Device, describe, now_ms, spawn_task
 
 log = logging.getLogger(__name__)
@@ -27,7 +27,7 @@ UNITS = {"h": 3600, "d": 86400, "y": 365 * 86400}
 PURGE_PERIOD = 86400  # s
 CONFIG_FILE = CONFIG_DIR / "datalog.toml"  # rechargeable seul, sans toucher aux équipements
 TIMEOUT = aiohttp.ClientTimeout(total=10)
-# réseau, clé du compte de service (absente, illisible, refusée), droits de la base
+# réseau, clé du compte de service (refusée), droits de la base
 ERRORS = (aiohttp.ClientError, TimeoutError, OSError, ValueError, GoogleAuthError)
 # créé par systemd-timesyncd à la première synchronisation NTP réussie depuis le démarrage
 SYNC_FILE = Path("/run/systemd/timesync/synchronized")
@@ -64,9 +64,8 @@ def duration_ms(text: str) -> int:
 
 
 class Datalog:
-    def __init__(self, conf: dict, devices: dict[str, Device]):
-        self.url = conf["url"].rstrip("/")
-        self.credentials_file = CONFIG_DIR / conf["credentials"]
+    def __init__(self, conf: dict, devices: dict[str, Device], url: str, credentials: Credentials):
+        self.url = url.rstrip("/")
         self.default_retention = duration_ms(conf.get("retention", "30d"))
         self.retention: dict[str, int] = {  # chemin -> rétention (ms)
             path: duration_ms(value) for path, value in conf.get("purge", {}).items()
@@ -83,7 +82,7 @@ class Datalog:
                     duration_ms(retention) if retention else self.default_retention
                 )
         self.last: dict[str, object] = {}  # chemin -> dernière valeur enregistrée
-        self._credentials: Credentials | None = None
+        self._credentials = credentials
         self._token_lock = asyncio.Lock()
         self._session: aiohttp.ClientSession | None = None
         self._purge_task: asyncio.Task | None = None
@@ -167,10 +166,6 @@ class Datalog:
 
     async def _token(self) -> str:
         async with self._token_lock:
-            if self._credentials is None:
-                self._credentials = Credentials.from_service_account_file(
-                    str(self.credentials_file), scopes=SCOPES
-                )
             if not self._credentials.valid:  # jeton valable une heure
                 await asyncio.to_thread(self._credentials.refresh, Request())
             return self._credentials.token
@@ -251,11 +246,22 @@ _datalog: Datalog | None = None
 
 
 def setup(devices: dict[str, Device]) -> Datalog | None:
-    """Lit datalog.toml et s'abonne aux équipements ; None si non configuré."""
+    """Lit datalog.toml et s'abonne aux équipements ; None sans url dans [firebase] de
+    habctrl.toml, ou si la clé du compte de service y est illisible."""
     global _datalog
     _datalog = None  # réglages incorrects : pas d'historique plutôt que l'ancien
-    conf = read_toml(CONFIG_FILE)
-    _datalog = Datalog(conf, devices) if conf.get("url") else None
+    firebase = settings("firebase")
+    if not firebase.get("url"):
+        return None
+    try:
+        credentials = Credentials.from_service_account_info({
+            **firebase,
+            "private_key": secret("firebase", "private_key"),
+        }, scopes=SCOPES)
+    except ValueError as err:
+        log.error("DataLog désactivé : %s", err)
+        return None
+    _datalog = Datalog(read_toml(CONFIG_FILE), devices, firebase["url"], credentials)
     return _datalog
 
 

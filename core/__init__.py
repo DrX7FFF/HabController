@@ -6,6 +6,8 @@ import sys
 import tomllib
 from pathlib import Path
 
+from cryptography.fernet import Fernet, InvalidToken
+
 # calculé depuis l'emplacement du code : indépendant du dossier de lancement
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG_DIR = Path(os.environ.get("HABCTRL_CONFIG") or ROOT.parent / "HabConfig").resolve()
@@ -37,5 +39,16 @@ def settings(section: str) -> dict:
     return section_conf
 
 
-# chemin relatif au dossier de configuration ; par défaut temp/ du code
+def secret(section: str, name: str) -> str:
+    """Valeur chiffrée de habctrl.toml, en clair ; ValueError si illisible, quelle que soit la
+    raison (clé absente ou fausse, valeur absente ou abîmée)."""
+    try:
+        fernet = Fernet(KEY_FILE.read_text(encoding="utf-8").strip())
+        return fernet.decrypt(str(settings(section)[name])).decode()
+    except (OSError, KeyError, ValueError, InvalidToken) as err:
+        raise ValueError(f"secret illisible (vérifier {KEY_FILE.name})") from err
+
+
+# chemins relatifs au dossier de configuration ; par défaut temp/ du code
 TEMP_DIR = (CONFIG_DIR / settings("paths").get("temp", ROOT / "temp")).resolve()
+KEY_FILE = (CONFIG_DIR / settings("paths").get("key", "../habctrl.key")).resolve()

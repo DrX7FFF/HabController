@@ -1,5 +1,5 @@
 """Notifications push Android par ntfy.sh (serveur public, sans compte). Deux topics aléatoires,
-créés au premier démarrage dans HabSecrets/ntfy.json : le nom d'un topic sert de mot de passe.
+chiffrés dans [ntfy] de habctrl.toml : le nom d'un topic sert de mot de passe.
 - notify : les notifications, à saisir dans l'appli ntfy (affiché dans l'Administration) ;
 - reply : les boutons d'une question y publient « <question>:<n° du bouton> » ; HabController y
   est abonné et appelle l'action du bouton. Une question n'a qu'une réponse."""
@@ -13,30 +13,16 @@ from collections.abc import Callable
 
 import aiohttp
 
-from core import CONFIG_DIR
+from core import secret
 from core.base import Retry, describe, run_action, spawn_task
 
 log = logging.getLogger(__name__)
 __all__ = ["Question", "notify"]
 
 SERVER = "https://ntfy.sh"
-SECRETS_FILE = CONFIG_DIR.parent / "HabSecrets" / "ntfy.json"
 TIMEOUT = aiohttp.ClientTimeout(total=10)
 STREAM_TIMEOUT = aiohttp.ClientTimeout(total=None, sock_read=120)  # keepalive du serveur : 45 s
 MAX_QUEUE = 10  # envois en attente ; au-delà, rejetés
-
-
-def load_topics() -> dict[str, str]:
-    """Topics de HabSecrets/ntfy.json, tirés au sort s'il n'existe pas encore."""
-    try:
-        return json.loads(SECRETS_FILE.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        topics = {"notify": secrets.token_urlsafe(24), "reply": secrets.token_urlsafe(24)}
-        SECRETS_FILE.parent.mkdir(mode=0o700, exist_ok=True)
-        SECRETS_FILE.touch(mode=0o600)
-        SECRETS_FILE.write_text(json.dumps(topics, indent=2), encoding="utf-8")
-        log.info("push : topics créés dans %s", SECRETS_FILE)
-        return topics
 
 
 class Question:
@@ -62,8 +48,7 @@ class Question:
 
 class Push:
     def __init__(self):
-        topics = load_topics()
-        self.topic, self.reply = topics["notify"], topics["reply"]
+        self.topic, self.reply = secret("ntfy", "notify"), secret("ntfy", "reply")
         self.questions: dict[str, Question] = {}
         self._session: aiohttp.ClientSession | None = None
         self._listen_task: asyncio.Task | None = None
@@ -180,9 +165,13 @@ class Push:
 _push: Push | None = None
 
 
-def setup() -> Push:
+def setup() -> Push | None:
+    """None si les topics sont illisibles : notifications désactivées."""
     global _push
-    _push = Push()
+    try:
+        _push = Push()
+    except ValueError as err:
+        log.error("Notifications désactivées : %s", err)
     return _push
 
 
